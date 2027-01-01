@@ -218,24 +218,16 @@ static void bpc_hashttable_check(bpc_hashtable *tbl, char *str)
 #endif
 
 /*
- * Ensure the hash table is of size at least newSize
+ * Move all the entries to a new table of size newSize, which has to be a power of 2.  This
+ * removes the nodes that are flagged as deleted.
  */
-void bpc_hashtable_growSize(bpc_hashtable *tbl, uint32 newSize)
+static void bpc_hashtable_rebuild(bpc_hashtable *tbl, uint32 newSize)
 {
     bpc_hashtable_key **old_nodes = tbl->nodes;
     bpc_hashtable_key **old_node  = tbl->nodes;
     uint32 oldSize  = tbl->size;
     uint i, j, ndx;
 
-    /* Pick a power of 2 that can hold the requested newSize. */
-    if ( (newSize & (newSize-1)) || newSize < 16 ) {
-        uint32 req = newSize;
-        newSize = 16;
-        while ( newSize < req ) {
-            newSize *= 2;
-        }
-    }
-    if ( tbl->size >= newSize ) return;
     if ( !(tbl->nodes = (bpc_hashtable_key**)calloc(newSize, sizeof(tbl->nodes[0]))) ) {
         bpc_logErrf("bpc_hashtable_create: out of memory\n");
         return;
@@ -272,6 +264,23 @@ void bpc_hashtable_growSize(bpc_hashtable *tbl, uint32 newSize)
 }
 
 /*
+ * Ensure the hash table is of size at least newSize
+ */
+void bpc_hashtable_growSize(bpc_hashtable *tbl, uint32 newSize)
+{
+    /* Pick a power of 2 that can hold the requested newSize. */
+    if ( (newSize & (newSize-1)) || newSize < 16 ) {
+        uint32 req = newSize;
+        newSize = 16;
+        while ( newSize < req ) {
+            newSize *= 2;
+        }
+    }
+    if ( tbl->size >= newSize ) return;
+    bpc_hashtable_rebuild(tbl, newSize);
+}
+
+/*
  * This returns the node for the indicated key, either newly created or
  * already existing.  Returns NULL if not allocating and not found.
  */
@@ -281,7 +290,10 @@ void *bpc_hashtable_find(bpc_hashtable *tbl, unsigned char *key, unsigned int ke
     uint32 i, ndx, keyHash;
 
     if ( allocate_if_missing && tbl->entries + tbl->entriesDel > HASH_LOAD_LIMIT(tbl->size) ) {
-        bpc_hashtable_growSize(tbl, tbl->size * 2);
+        /*
+         * If most of the nodes are just deleted ones then the size is sufficient
+         */
+        bpc_hashtable_rebuild(tbl, tbl->entriesDel > tbl->entries ? tbl->size : tbl->size * 2);
     }
 
     /* bpc_hashttable_check(tbl, "find"); */
