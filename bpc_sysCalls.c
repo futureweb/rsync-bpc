@@ -98,6 +98,7 @@ void bpc_sysCall_init(
         bpc_strBuf_snprintf(hostDir, 0, "%s/pc/%s/%d", topDir, hostName, prevBkupNum);
         bpc_poolRefDeltaFileInit(&DeltaOld, hostDir->s);
         bpc_attribCache_setDeltaInfo(&acOld, &DeltaOld);
+        bpc_attribCache_setFlushFirst(&acNew, &acOld);
         acOldUsed = 1;
     } else {
         acOldUsed = 0;
@@ -140,6 +141,30 @@ void bpc_sysCall_init(
     DoneInit = 1;
 }
 
+/*
+ * If attributes can't be written, the following changes must not be made, and later changes depend on them.  So
+ * the only way out is to stop.  Then BackupPC keeps a partial backup.
+ */
+static int InCleanup = 0;
+static int AttribErr = 0;
+
+static void attribWriteErrorCB(void)
+{
+    AttribErr = 1;
+    if ( InCleanup ) return;
+    bpc_logErrf("bpc_sysCalls: can't write attributes; stopping\n");
+    exit_cleanup(RERR_FILEIO);
+}
+
+/*
+ * The cache must not be written in the middle of an operation that changes several files or inodes
+ */
+static void attribDeferFlush(int defer)
+{
+    bpc_attribCache_deferFlush(&acNew, defer);
+    if ( acOldUsed ) bpc_attribCache_deferFlush(&acOld, defer);
+}
+
 void bpc_am_generator(int generator, int pid)
 {
     if ( generator ) {
@@ -150,6 +175,10 @@ void bpc_am_generator(int generator, int pid)
         bpc_attribCache_readOnly(&acNew, 1);
         if ( acOldUsed ) bpc_attribCache_readOnly(&acOld, 1);
     }
+    if ( generator ) {
+        bpc_attribCache_setWriteErrorCB(&acNew, attribWriteErrorCB);
+        if ( acOldUsed ) bpc_attribCache_setWriteErrorCB(&acOld, attribWriteErrorCB);
+    }
     bpc_lib_setTmpFileUnique(generator);
 }
 
@@ -158,22 +187,20 @@ void bpc_am_generator(int generator, int pid)
  */
 int bpc_sysCall_cleanup(void)
 {
-    int attribErr = 0;
-
     fflush(stdout);
     fflush(stderr);
     if ( LogLevel >= 4 ) bpc_logMsgf("bpc_sysCall_cleanup: doneInit = %d\n", DoneInit);
     if ( !DoneInit ) return 0;
+    InCleanup = 1;
     if ( am_generator ) {
-        if ( preserve_hard_links ) hard_link_bpc_update_link_count();
-        bpc_attribCache_flush(&acNew, 1, NULL);
-        if ( acOldUsed ) bpc_attribCache_flush(&acOld, 1, NULL);
+        if ( preserve_hard_links && !AttribErr ) hard_link_bpc_update_link_count();
         /*
-         * this includes errors before, when the cache was full
+         * After an error we can be in the middle of an operation, so nothing else is written, as if we were killed
          */
-        attribErr = acNew.errorCnt + (acOldUsed ? acOld.errorCnt : 0);
-        if ( attribErr ) {
-            Stats.ErrorCnt += attribErr;
+        if ( !AttribErr && bpc_attribCache_flush(&acNew, 1, NULL) ) AttribErr = 1;
+        if ( !AttribErr && acOldUsed && bpc_attribCache_flush(&acOld, 1, NULL) ) AttribErr = 1;
+        if ( AttribErr ) {
+            Stats.ErrorCnt++;
             bpc_logErrf("bpc_sysCall_cleanup: can't write all attributes; the backup isn't complete\n");
         }
     }
@@ -203,7 +230,7 @@ int bpc_sysCall_cleanup(void)
             (unsigned long long)Stats.InodeCurr);
     fflush(stdout);
     fflush(stderr);
-    return attribErr ? -1 : Stats.ErrorCnt;
+    return AttribErr ? -1 : Stats.ErrorCnt;
 }
 
 void bpc_progress_fileDone(void)
@@ -1011,7 +1038,7 @@ int bpc_fchmod(int filedes, mode_t mode)
     return bpc_lchmod(Fd[filedes].fileName->s, mode);
 }
 
-int bpc_unlink(const char *fileName)
+static int bpc_unlinkNow(const char *fileName)
 {
     bpc_attrib_file *file;
     int deleteInode = 0;
@@ -1099,6 +1126,16 @@ int bpc_unlink(const char *fileName)
     }
     bpc_attribCache_deleteFile(&acNew, (char*)fileName);
     return 0;
+}
+
+int bpc_unlink(const char *fileName)
+{
+    int ret;
+
+    attribDeferFlush(1);
+    ret = bpc_unlinkNow(fileName);
+    attribDeferFlush(0);
+    return ret;
 }
 
 int bpc_lstat(const char *fileName, struct stat *buf)
@@ -1300,7 +1337,7 @@ int bpc_symlink(const char *fileName, const char *symName)
     return ret;
 }
 
-int bpc_link(const char *targetName, const char *linkName)
+static int bpc_linkNow(const char *targetName, const char *linkName)
 {
     bpc_attrib_file *file;
     bpc_strBuf *poolPath;
@@ -1368,6 +1405,16 @@ int bpc_link(const char *targetName, const char *linkName)
     }
     fprintf(stderr, "IOdone: new %s => %s\n", linkName, targetName);
     return 0;
+}
+
+int bpc_link(const char *targetName, const char *linkName)
+{
+    int ret;
+
+    attribDeferFlush(1);
+    ret = bpc_linkNow(targetName, linkName);
+    attribDeferFlush(0);
+    return ret;
 }
 
 /*
@@ -1539,7 +1586,7 @@ int bpc_lchown(const char *fileName, uid_t uid, gid_t gid)
     return 0;
 }
 
-int bpc_rename(const char *oldName, const char *newName)
+static int bpc_renameNow(const char *oldName, const char *newName)
 {
     bpc_attrib_file *file, *fileNew;
     int oldIsTemp, fileAttrChanged = 0;
@@ -1650,6 +1697,16 @@ int bpc_rename(const char *oldName, const char *newName)
     bpc_attribCache_deleteFile(&acNew, (char*)oldName);
     fprintf(stderr, "IOrename: %lu %s%s\n", (unsigned long)strlen(oldName), oldName, newName);
     return 0;
+}
+
+int bpc_rename(const char *oldName, const char *newName)
+{
+    int ret;
+
+    attribDeferFlush(1);
+    ret = bpc_renameNow(oldName, newName);
+    attribDeferFlush(0);
+    return ret;
 }
 
 
@@ -2023,7 +2080,14 @@ int bpc_rmdir(const char *dirName)
      *
      * TODO: is dirName in the right charset?
      */
-    bpc_attribCache_flush(&acNew, 0, (char*)dirName);
+    if ( bpc_attribCache_flush(&acNew, 0, (char*)dirName) ) {
+        /*
+         * the previous contents of the directory couldn't be saved
+         */
+        errno = EIO;
+        bpc_strBuf_free(path);
+        return -1;
+    }
     if ( statOk ) bpc_path_remove(&DeltaNew, path->s, acNew.compress);
     if ( file && file->inode < Stats.Inode0 && acOldUsed && !bpc_attribCache_getFile(&acOld, (char*)dirName, 0, 0) ) {
         bpc_attribCache_setFile(&acOld, (char*)dirName, file, 0);

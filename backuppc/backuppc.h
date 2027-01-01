@@ -324,6 +324,13 @@ typedef struct {
     uid_t uid;
     gid_t gid;
     uint32 nlinks;
+    /*
+     * Only for inodes in the cache, see bpc_attribCache_flush(): the highest number of links that can be stored on
+     * the disk, the new links that aren't stored there, and the number of links after the last change.
+     */
+    uint32 nlinksDisk;
+    uint32 nlinksAdd;
+    uint32 nlinksPrev;
     time_t mtime;
     OFF_T size;
     ino_t inode;
@@ -404,13 +411,29 @@ typedef struct {
     int version;
 } bpc_backup_info;
 
-typedef struct {
+typedef struct bpc_attribCache_info {
     int backupNum;
     int compress;
     int readOnly;
     int keepDeleted;
     uint cacheLruCnt;
-    int errorCnt;               /* number of times that something couldn't be written */
+
+    /*
+     * cache that has to be written before this one
+     */
+    struct bpc_attribCache_info *flushFirst;
+
+    /*
+     * the cache is flushed if it contains more directories, and if this isn't deferred
+     */
+    int cntMax;
+    int deferFlush;
+
+    /*
+     * number of times that something couldn't be written, and a function to call then
+     */
+    int errorCnt;
+    void (*writeErrorCB)(void);
 
     /*
      * optional merging of backups to create view for restore
@@ -449,6 +472,9 @@ typedef struct {
 typedef struct {
     bpc_hashtable_key key;
     int dirty;
+    int dirtyUp;                /* only for inodes: has to be written before the files, see bpc_attribCache_flush() */
+    int lostLink;               /* a file with hardlinks was removed or replaced since the directory was written */
+    int selected;               /* used while the cache is flushed */
     /* 
      * We flag directories whose parents either don't exist or aren't directories.
      * We ignore attributes on bad directories.
@@ -466,6 +492,9 @@ void bpc_attribCache_setMergeList(bpc_attribCache_info *ac, bpc_backup_info *bku
 void bpc_attribCache_destroy(bpc_attribCache_info *ac);
 int bpc_attribCache_readOnly(bpc_attribCache_info *ac, int readOnly);
 int bpc_attribCache_keepDeleted(bpc_attribCache_info *ac, int keepDeleted);
+void bpc_attribCache_setFlushFirst(bpc_attribCache_info *ac, bpc_attribCache_info *acFirst);
+void bpc_attribCache_setWriteErrorCB(bpc_attribCache_info *ac, void (*writeErrorCB)(void));
+void bpc_attribCache_deferFlush(bpc_attribCache_info *ac, int defer);
 void bpc_attribCache_setCurrentDirectory(bpc_attribCache_info *ac, char *dir);
 bpc_attrib_file *bpc_attribCache_getFile(bpc_attribCache_info *ac, char *path, int allocate_if_missing, int dontReadInode);
 int bpc_attribCache_setFile(bpc_attribCache_info *ac, char *path, bpc_attrib_file *file, int dontOverwriteInode);

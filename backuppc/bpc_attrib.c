@@ -310,6 +310,9 @@ void bpc_attrib_fileInit(bpc_attrib_file *file, char *fileName, int xattrNumEntr
     }
     memcpy(file->name, fileName, fileNameLen + 1);
     file->isTemp  = 0;
+    file->nlinksDisk = 0;
+    file->nlinksAdd  = 0;
+    file->nlinksPrev = 0;
     file->key.key = file->name;
     bpc_hashtable_create(&file->xattrHT, 16 + xattrNumEntries, sizeof(bpc_attrib_xattr));
 }
@@ -643,6 +646,8 @@ uchar *bpc_attrib_buf2file(bpc_attrib_file *file, uchar *buf, uchar *bufEnd, int
     file->inode      = getVarInt(&bufP, bufEnd);
     file->compress   = getVarInt(&bufP, bufEnd);
     file->nlinks     = getVarInt(&bufP, bufEnd);
+    file->nlinksDisk = file->nlinks;
+    file->nlinksPrev = file->nlinks;
     file->digest.len = getVarInt(&bufP, bufEnd);
     file->isTemp     = 0;
 
