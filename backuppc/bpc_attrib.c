@@ -418,6 +418,7 @@ void bpc_attrib_dirInit(bpc_attrib_dir *dir, int compressLevel)
     dir->digest.len = 0;
     dir->compress = compressLevel;
     dir->needRewrite = 0;
+    dir->hasDuplicates = 0;
     bpc_hashtable_create(&dir->filesHT, 512, sizeof(bpc_attrib_file));
 }
 
@@ -745,6 +746,10 @@ int bpc_attrib_dirRead(bpc_attrib_dir *dir, char *dirPath, char *attribFilePath,
         struct dirent *dp;
         int attribFileNameLen = strlen(attribFileName);
         bpc_strBuf *attribDirPath = bpc_strBuf_new();
+        bpc_strBuf *foundPath = bpc_strBuf_new();
+        int foundCnt = 0, foundEmpty = 0;
+        time_t foundMtime = 0;
+        long foundMtimeNsec = 0;
         /*
          * Starting in 0.50, the attrib files are zero length with the digest encoded in
          * the file name, so there is no file just called "attrib".  Look in the directory
@@ -763,14 +768,35 @@ int bpc_attrib_dirRead(bpc_attrib_dir *dir, char *dirPath, char *attribFilePath,
             if ( BPC_LogLevel >= 8 ) bpc_logMsgf("bpc_attrib_dirRead: can't opendir %s (note: this is ok)\n", attribDirPath->s);
             bpc_strBuf_free(attribPath);
             bpc_strBuf_free(attribDirPath);
+            bpc_strBuf_free(foundPath);
 	    return 0;
 	}
-        bpc_strBuf_free(attribDirPath);
 	while ( (dp = readdir(dirOs)) ) {
 	    if ( strncmp(dp->d_name, attribFileName, attribFileNameLen) ) continue;
             p = dp->d_name + attribFileNameLen;
             if ( p[0] != '_' ) continue;
             p++;
+            /*
+             * Normally there is just one attrib file.  A new one is created before the previous one is
+             * removed, so if we are killed in between, there are two.  Use the newer one, and remove the
+             * other one when the attributes are written next time.
+             */
+            foundCnt++;
+            bpc_strBuf_snprintf(foundPath, 0, "%s/%s", attribDirPath->s, dp->d_name);
+            if ( !stat(foundPath->s, &st) ) {
+                long nsec = 0;
+#ifdef BPC_ST_MTIME_NSEC
+                nsec = st.BPC_ST_MTIME_NSEC;
+#endif
+                if ( foundCnt > 1 && (st.st_mtime < foundMtime
+                                || (st.st_mtime == foundMtime && nsec <= foundMtimeNsec)) ) continue;
+                foundMtime     = st.st_mtime;
+                foundMtimeNsec = nsec;
+            } else if ( foundCnt > 1 ) {
+                continue;
+            }
+            foundEmpty = 0;
+            dir->digest.len = 0;
 	    if ( !strcmp(p, "0") ) {
                 /*
                  * An empty attrib file is legit; just return with no entries
@@ -778,9 +804,8 @@ int bpc_attrib_dirRead(bpc_attrib_dir *dir, char *dirPath, char *attribFilePath,
                 if ( BPC_LogLevel >= 6 ) {
                     bpc_logMsgf("bpc_attrib_dirRead: Got empty attrib file %s\n", dp->d_name);
                 }
-		closedir(dirOs);
-                bpc_strBuf_free(attribPath);
-		return 0;
+                foundEmpty = 1;
+                continue;
 	    }
             bpc_digest_str2digest(&dir->digest, p);
             if ( BPC_LogLevel >= 6 ) {
@@ -793,10 +818,16 @@ int bpc_attrib_dirRead(bpc_attrib_dir *dir, char *dirPath, char *attribFilePath,
              * Write new type attrib files (since we found a new-style one)
              */
             WriteOldStyleAttribFile = 0;
-            break;
 	}
 	closedir(dirOs);
-        if ( dir->digest.len == 0 ) {
+        bpc_strBuf_free(foundPath);
+        if ( foundCnt > 1 ) {
+            if ( BPC_LogLevel >= 1 ) bpc_logMsgf("bpc_attrib_dirRead: %d files %s_* in %s; using the newest one\n", foundCnt, attribFileName, attribDirPath->s);
+            dir->hasDuplicates = 1;
+            dir->needRewrite   = 1;
+        }
+        bpc_strBuf_free(attribDirPath);
+        if ( foundEmpty || dir->digest.len == 0 ) {
             bpc_strBuf_free(attribPath);
             return 0;
         }
@@ -1278,6 +1309,84 @@ static int bpc_attrib_dirWriteOld(bpc_deltaCount_info *deltaInfo, bpc_attrib_dir
     return 0;
 }
 
+/*
+ * Remove the attrib files that are left over if we were killed between creating a new attrib file
+ * and removing the previous one.  Only the current one, with the digest oldDigest, is kept.
+ * Returns the number of files that can't be removed.
+ */
+static int bpc_attrib_removeDuplicates(bpc_deltaCount_info *deltaInfo, bpc_attrib_dir *dir, char *dirPath,
+                                        char *baseName, size_t baseNameLen, bpc_digest *oldDigest)
+{
+    bpc_strBuf *path = bpc_strBuf_new();
+    char oldStr[BPC_DIGEST_LEN_MAX * 2 + 1];
+    DIR *dirOs;
+    struct dirent *dp;
+    int errorCnt = 0;
+
+    strcpy(oldStr, "0");
+    if ( oldDigest && oldDigest->len > 0 ) bpc_digest_digest2str(oldDigest, oldStr);
+    if ( (dirOs = opendir(dirPath)) ) {
+        while ( (dp = readdir(dirOs)) ) {
+            bpc_attrib_dir dup;
+
+            if ( strncmp(dp->d_name, baseName, baseNameLen) || dp->d_name[baseNameLen] != '_'
+                    || !strcmp(dp->d_name + baseNameLen + 1, oldStr) ) continue;
+            bpc_strBuf_snprintf(path, 0, "%s/%s", dirPath, dp->d_name);
+            bpc_attrib_dirInit(&dup, dir->compress);
+            bpc_attrib_dirRead(&dup, NULL, path->s, 0);
+            if ( !unlink(path->s) ) {
+                bpc_attrib_dirRefCount(deltaInfo, &dup, -1);
+                if ( BPC_LogLevel >= 1 ) bpc_logMsgf("bpc_attrib_dirWrite: removed left over attrib file %s\n", path->s);
+            } else if ( errno != ENOENT ) {
+                bpc_logErrf("bpc_attrib_dirWrite: can't remove left over attrib file %s (errno = %d)\n", path->s, errno);
+                errorCnt++;
+            }
+            bpc_attrib_dirDestroy(&dup);
+        }
+        closedir(dirOs);
+    } else {
+        bpc_logErrf("bpc_attrib_dirWrite: can't read directory %s (errno = %d)\n", dirPath, errno);
+        errorCnt++;
+    }
+    bpc_strBuf_free(path);
+    return errorCnt;
+}
+
+static int bpc_attrib_isNewer(STRUCT_STAT *st, STRUCT_STAT *stOld)
+{
+    if ( st->st_mtime != stOld->st_mtime ) return st->st_mtime > stOld->st_mtime;
+#ifdef BPC_ST_MTIME_NSEC
+    return st->BPC_ST_MTIME_NSEC > stOld->BPC_ST_MTIME_NSEC;
+#else
+    return 0;
+#endif
+}
+
+/*
+ * If we are killed before the old attrib file is removed, bpc_attrib_dirRead() needs to know which one is newer.
+ * The time of a file isn't very precise, and the clock could have been set back.
+ */
+static void bpc_attrib_makeNewer(char *newPath, char *oldPath)
+{
+    static int addUsec[] = { 1, 10000, 1000000, 2000000 };
+    STRUCT_STAT st, stOld;
+    uint i;
+
+    if ( stat(oldPath, &stOld) ) return;
+    for ( i = 0 ; i < sizeof(addUsec) / sizeof(addUsec[0]) ; i++ ) {
+        struct timeval tv[2];
+        long usec = addUsec[i];
+
+        if ( stat(newPath, &st) || bpc_attrib_isNewer(&st, &stOld) ) return;
+#ifdef BPC_ST_MTIME_NSEC
+        usec += stOld.BPC_ST_MTIME_NSEC / 1000;
+#endif
+        tv[0].tv_sec  = tv[1].tv_sec  = stOld.st_mtime + usec / 1000000;
+        tv[0].tv_usec = tv[1].tv_usec = usec % 1000000;
+        if ( utimes(newPath, tv) ) return;
+    }
+}
+
 int bpc_attrib_dirWrite(bpc_deltaCount_info *deltaInfo, bpc_attrib_dir *dir, char *dirPath, char *attribFileName, bpc_digest *oldDigest)
 {
     bpc_strBuf *attribPath, *attribPathTemp;
@@ -1318,6 +1427,14 @@ int bpc_attrib_dirWrite(bpc_deltaCount_info *deltaInfo, bpc_attrib_dir *dir, cha
             bpc_strBuf_free(attribPath);
             bpc_strBuf_free(attribPathTemp);
             return -1;
+        }
+        if ( dir->hasDuplicates ) {
+            if ( bpc_attrib_removeDuplicates(deltaInfo, dir, attribPathTemp->s, baseAttribFileName, baseAttribFileNameLen, oldDigest) ) {
+                bpc_strBuf_free(attribPath);
+                bpc_strBuf_free(attribPathTemp);
+                return -1;
+            }
+            dir->hasDuplicates = 0;
         }
         *p = '/';
     }
@@ -1361,6 +1478,16 @@ int bpc_attrib_dirWrite(bpc_deltaCount_info *deltaInfo, bpc_attrib_dir *dir, cha
             return -1;
         }
         close(fdNum);
+        if ( oldDigest ) {
+            bpc_strBuf *oldPath = bpc_strBuf_new();
+            char oldStr[BPC_DIGEST_LEN_MAX * 2 + 1];
+
+            strcpy(oldStr, "0");
+            if ( oldDigest->len > 0 ) bpc_digest_digest2str(oldDigest, oldStr);
+            bpc_strBuf_snprintf(oldPath, 0, "%.*s%s", (int)attribPathLen, attribPath->s, oldStr);
+            bpc_attrib_makeNewer(attribPathTemp->s, oldPath->s);
+            bpc_strBuf_free(oldPath);
+        }
         if ( rename(attribPathTemp->s, attribPath->s) ) {
             bpc_logErrf("bpc_attrib_dirWrite: rename from %s to %s failed\n", attribPathTemp->s, attribPath->s);
             bpc_strBuf_free(attribPath);

@@ -64,6 +64,10 @@ void bpc_attribCache_setMergeList(bpc_attribCache_info *ac, bpc_backup_info *bku
 {
     ac->bkupMergeList = bkupList;
     ac->bkupMergeCnt  = bkupCnt;
+    /*
+     * the view of several backups must never be written to one of them
+     */
+    if ( bkupCnt > 0 ) ac->readOnly = 1;
 }
 
 static void bpc_attribCache_destroyEntry(bpc_attribCache_dir *attr)

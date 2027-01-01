@@ -26,6 +26,17 @@
 
 #define BPC_MAXPATHLEN          (2 * MAXPATHLEN)
 
+/*
+ * Nanoseconds of the modification time, if they are available
+ */
+#if defined(HAVE_STRUCT_STAT_ST_MTIM_TV_NSEC)
+#define BPC_ST_MTIME_NSEC st_mtim.tv_nsec
+#elif defined(HAVE_STRUCT_STAT_ST_MTIMESPEC_TV_NSEC)
+#define BPC_ST_MTIME_NSEC st_mtimespec.tv_nsec
+#elif defined(HAVE_STRUCT_STAT_ST_MTIMENSEC)
+#define BPC_ST_MTIME_NSEC st_mtimensec
+#endif
+
 extern int BPC_HardLinkMax;
 extern int BPC_PoolV3Enabled;
 extern int BPC_TmpFileUnique;
@@ -331,6 +342,7 @@ typedef struct {
     bpc_digest digest;
     ushort compress;
     ushort needRewrite;
+    ushort hasDuplicates;       /* there is more than one attrib file, see bpc_attrib_dirRead() */
     /*
      * hash table of bpc_attrib_file entries, indexed by file name
      */
