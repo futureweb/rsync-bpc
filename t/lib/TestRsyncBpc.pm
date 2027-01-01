@@ -19,7 +19,7 @@ use Test::More 0.96;
 use Exporter;
 
 our @ISA    = qw( Exporter );
-our @EXPORT = qw( $Dir $Client $Pc $Steps $Limit writeFile run nums backup tree wrong client copy start );
+our @EXPORT = qw( $Dir $Client $Pc $Steps $Limit $Inode @Options writeFile run nums backup tree wrong client copy start );
 
 my $RsyncBpc = abs_path($ENV{RSYNC_BPC} || "$FindBin::Bin/../rsync_bpc");
 my($Rsync)   = grep { -x $_ } map {"$_/rsync"} split(/:/, $ENV{PATH});
@@ -160,7 +160,8 @@ sub nums
     return sort { $a <=> $b } map { m{/(\d+)$} ? $1 : () } glob("$Pc/*");
 }
 
-my $Inode = 1;
+our $Inode = 1;       # first inode number of the next backup, minus 1000
+our @Options;         # additional options for backups
 
 #
 # Make a backup.  The last one gets the next number, and the differences are stored in its previous directory.
@@ -178,7 +179,7 @@ sub backup
     }
     mkpath("$Pc/$_/refCnt") foreach ( $num, defined($last) ? $last : () );
     $Inode += 1000;
-    return run($step || 0, $signal || 0, "--bpc-bkup-num", $num, "--bpc-bkup-inode0", $Inode, @prev, "--delete", "--partial",
+    return run($step || 0, $signal || 0, "--bpc-bkup-num", $num, "--bpc-bkup-inode0", $Inode, @prev, "--delete", "--partial", @Options,
         "host:$Client/", "/");
 }
 
