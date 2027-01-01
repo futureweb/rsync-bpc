@@ -250,7 +250,7 @@ void bpc_sysCall_statusFileSize(unsigned long fileSize)
     bpc_progress_fileDone();
 }
 
-void bpc_sysCall_setInode0Debug(int inode0, char *hostName, char *shareNameUM, int prevBkupNum, int prevCompress)
+void bpc_sysCall_setInode0Debug(ino_t inode0, char *hostName, char *shareNameUM, int prevBkupNum, int prevCompress)
 {
     Stats.Inode0 = inode0;
     if ( prevBkupNum >= 0 ) {

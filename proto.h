@@ -36,7 +36,7 @@ void bpc_am_generator(int generator, int pid);
 int bpc_sysCall_cleanup(void);
 void bpc_progress_fileDone(void);
 void bpc_sysCall_statusFileSize(unsigned long fileSize);
-void bpc_sysCall_setInode0Debug(int inode0, char *hostName, char *shareNameUM, int prevBkupNum, int prevCompress);
+void bpc_sysCall_setInode0Debug(ino_t inode0, char *hostName, char *shareNameUM, int prevBkupNum, int prevCompress);
 char *bpc_mktemp(char *template);
 int bpc_mkstemp(char *template, char *origFileName);
 int bpc_sysCall_checkFileMatch(char *fileName, char *tmpName, struct file_struct *rsyncFile,

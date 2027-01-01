@@ -439,7 +439,7 @@ int bpc_attrib_dirNeedRewrite(bpc_attrib_dir *dir)
 typedef struct {
     bpc_deltaCount_info *deltaInfo;
     int incr;
-    unsigned int *inodeMax;
+    ino_t *inodeMax;
 } fileRefCnt_info;
 
 static void bpc_attrib_fileRefCount(bpc_attrib_file *file, fileRefCnt_info *info)
@@ -459,7 +459,7 @@ static void bpc_attrib_fileRefCount(bpc_attrib_file *file, fileRefCnt_info *info
  * call refDeltaUpdate with incr (typically +/-1) for every entry in the directory,
  * as well as the dir itself.
  */
-void bpc_attrib_dirRefCountInodeMax(bpc_deltaCount_info *deltaInfo, bpc_attrib_dir *dir, int incr, unsigned int *inodeMax)
+void bpc_attrib_dirRefCountInodeMax(bpc_deltaCount_info *deltaInfo, bpc_attrib_dir *dir, int incr, ino_t *inodeMax)
 {
     fileRefCnt_info info;
 

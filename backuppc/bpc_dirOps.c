@@ -154,7 +154,7 @@ int bpc_path_remove(bpc_deltaCount_info *deltaInfo, char *path, int compress)
  * Reference count all the files below the directory path, based on the attrib
  * files in and below path.
  */
-int bpc_path_refCountAllInodeMax(bpc_deltaCount_info *deltaInfo, char *path, int compress, int incr, unsigned int *inodeMax)
+int bpc_path_refCountAllInodeMax(bpc_deltaCount_info *deltaInfo, char *path, int compress, int incr, ino_t *inodeMax)
 {
     bpc_strBuf *filePath, *dirList;
     size_t dirListLen = 0;

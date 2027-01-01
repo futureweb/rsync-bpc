@@ -1621,10 +1621,18 @@ int main(int argc,char *argv[])
             extern int bpc_backup_prev_num;
             extern int bpc_backup_prev_compress;
             extern char *bpc_merge_bkup_info;
-            extern int bpc_backup_inode0;
+            extern long bpc_backup_inode0;
             extern int bpc_backup_attrib_new;
             extern int bpc_log_level;
 
+            /*
+             * A file with a lower number belongs to the previous backup too.  If the numbers of this backup can't be
+             * higher, the previous versions of changed files would be lost without an error.
+             */
+            if ( bpc_backup_inode0 < 0 || bpc_backup_inode0 > LONG_MAX / 2 ) {
+                rprintf(FERROR, "--bpc-bkup-inode0=%ld is too large\n", bpc_backup_inode0);
+                exit_cleanup(RERR_SYNTAX);
+            }
             bpc_sysCall_init(bpc_top_dir, bpc_host_name, bpc_share_name,
                              bpc_backup_num, bpc_backup_compress, bpc_backup_prev_num, bpc_backup_prev_compress,
                              bpc_merge_bkup_info, bpc_backup_inode0, bpc_backup_attrib_new, bpc_log_level);

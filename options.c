@@ -205,7 +205,7 @@ int bpc_backup_compress;
 int bpc_backup_prev_num = -1;
 int bpc_backup_prev_compress;
 char *bpc_merge_bkup_info;
-int bpc_backup_inode0;
+long bpc_backup_inode0;
 int bpc_backup_attrib_new = 0;
 int bpc_log_level = 0;
 
@@ -1089,7 +1089,7 @@ static struct poptOption long_options[] = {
   {"bpc-bkup-prevnum", 0,  POPT_ARG_INT,    &bpc_backup_prev_num, 0, 0, 0 },
   {"bpc-bkup-prevcomp",0,  POPT_ARG_INT,    &bpc_backup_prev_compress, 0, 0, 0 },
   {"bpc-bkup-merge",   0,  POPT_ARG_STRING, &bpc_merge_bkup_info, 0, 0, 0 },
-  {"bpc-bkup-inode0",  0,  POPT_ARG_INT,    &bpc_backup_inode0, 0, 0, 0 },
+  {"bpc-bkup-inode0",  0,  POPT_ARG_LONG,   &bpc_backup_inode0, 0, 0, 0 },
   {"bpc-attrib-new",   0,  POPT_ARG_NONE,   &bpc_backup_attrib_new, 0, 0, 0 },
   {"bpc-log-level",    0,  POPT_ARG_INT,    &bpc_log_level, 0, 0, 0 },
   {0,0,0,0, 0, 0, 0}
