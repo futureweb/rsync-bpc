@@ -58,8 +58,10 @@ subtest(
             copy("$Dir/pool.saved", "$Dir/pool");
             my $status = backup($step, -1);
             push(@wrong, map {"$_ is wrong, but the exit status is 0 (step $step)"} wrong(1, $second)) if ( !$status );
+            backup() == 0 or push(@wrong, "exit status of the next backup (step $step)");
+            push(@wrong, map {"$_ is wrong in the next backup (step $step)"} wrong((nums())[-1], $second));
         }
-        is(join("\n", splice(@wrong, 0, 20)), "", "the errors are reported");
+        is(join("\n", splice(@wrong, 0, 20)), "", "the errors are reported, and the next backup is complete");
     }
 );
 
