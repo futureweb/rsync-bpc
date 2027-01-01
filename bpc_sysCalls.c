@@ -173,7 +173,11 @@ void bpc_am_generator(int generator, int pid)
     } else {
         Stats.InodeCurr = 2 * (Stats.InodeCurr / 2) + 1;
         bpc_attribCache_readOnly(&acNew, 1);
-        if ( acOldUsed ) bpc_attribCache_readOnly(&acOld, 1);
+        /*
+         * Only the generator maintains the previous backup. If the receiver did it too, it would
+         * count references that are never written.
+         */
+        acOldUsed = 0;
     }
     if ( generator ) {
         bpc_attribCache_setWriteErrorCB(&acNew, attribWriteErrorCB);
