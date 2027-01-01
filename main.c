@@ -32,6 +32,7 @@ extern int list_only;
 extern int io_timeout;
 extern int am_root;
 extern int am_server;
+extern int inplace;
 extern int am_sender;
 extern int am_daemon;
 extern int inc_recurse;
@@ -1304,6 +1305,12 @@ static int start_client(int argc, char *argv[])
 				exit_cleanup(RERR_SYNTAX);
 			}
 			am_sender = 0;
+			if (inplace) {
+				/* The receiver can only create new files; changes of existing ones would be lost. */
+				rprintf(FERROR,
+					"--inplace and --append are not supported by rsync_bpc for backups\n");
+				exit_cleanup(RERR_SYNTAX);
+			}
 			if (rsync_port)
 				daemon_over_rsh = shell_cmd ? 1 : -1;
 		} else { /* source is local, check dest arg */
