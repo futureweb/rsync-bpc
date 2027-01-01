@@ -24,6 +24,7 @@
 #include "ifuncs.h"
 
 extern int dry_run;
+extern int do_compression;
 extern int do_xfers;
 extern int am_root;
 extern int am_server;
@@ -857,9 +858,12 @@ int recv_files(int f_in, int f_out, char *local_name)
                  *
                  * First we need to read the sum struct, then start reading the
                  * tokens.
+                 *
+                 * This doesn't work with --compress (-z): there the matching blocks are
+                 * needed to decompress the data that follows, see see_token().
                  */
                 recv_ok = 0;
-                if ( protocol_version >= 30 ) {
+                if ( protocol_version >= 30 && do_compression != 1 ) {
                     numMatchTokens = 0;
                     while ( (nextToken = recv_token(f_in, &nextData)) != 0 ) {
                         if ( nextToken != -numMatchTokens - 1 ) break;
